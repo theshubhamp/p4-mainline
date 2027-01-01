@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:52:56 +0530
+Subject: [PATCH 25/25] ARM: dts: tegra: stabilize the P4 shared RTC reference
+
+On a GT-P7500 with USB power, charging inhibited and the panel off,
+the PMIC, Tegra and BCM4330 counters slow or stop together at 7.5 pF.
+Select 12.5 pF to keep the shared oscillator running in this state.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 8b4e79f..33599b0 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -84,6 +84,8 @@
+ 			gpio-controller;
+ 			#gpio-cells = <2>;
+ 			ti,system-power-controller;
++			/* Keep the shared 32 kHz reference stable at light load. */
++			quartz-load-femtofarads = <12500>;
+ 
+ 			sys-supply = <&system_in>;
+ 			vin-sm0-supply = <&sys_reg>;

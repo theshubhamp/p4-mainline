@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:09:25 +0530
+Subject: [PATCH 11/25] ARM: dts: tegra: Connect the P4 Bluetooth controller to
+ UARTC
+
+Select the high-speed UART driver with RTS/CTS and the serial reset
+name. Route the shared 32 kHz clock and the four Bluetooth controls.
+
+Firmware leaves PS2 driving an output. Use host-wakeup-gpios to
+switch the line to input before the driver requests the wake IRQ.
+An interrupt specifier alone fails with EIO on this board.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 32 +++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index d5f2715..aa17929 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -17,6 +17,7 @@
+ 
+ 	aliases {
+ 		serial0 = &uartb;
++		serial2 = &uartc;
+ 	};
+ 
+ 	chosen {
+@@ -183,6 +184,28 @@
+ 	status = "okay";
+ };
+ 
++&uartc {
++	compatible = "nvidia,tegra20-hsuart";
++	reset-names = "serial";
++	/delete-property/ reg-shift;
++	pinctrl-names = "default";
++	pinctrl-0 = <&bt_pins>;
++	uart-has-rtscts;
++	status = "okay";
++
++	bluetooth {
++		compatible = "brcm,bcm4330-bt";
++		clocks = <&tegra_pmc TEGRA_PMC_CLK_BLINK>;
++		clock-names = "lpo";
++		shutdown-gpios = <&gpio TEGRA_GPIO(J, 5) GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&gpio TEGRA_GPIO(W, 1) GPIO_ACTIVE_LOW>;
++		device-wakeup-gpios = <&gpio TEGRA_GPIO(S, 1) GPIO_ACTIVE_HIGH>;
++		/* Request PS2 as an input before mapping it to an IRQ. */
++		host-wakeup-gpios = <&gpio TEGRA_GPIO(S, 2) GPIO_ACTIVE_HIGH>;
++		max-speed = <1500000>;
++	};
++};
++
+ &tegra_pmc {
+ 	core-supply = <&core_rail>;
+ };
+@@ -209,6 +232,15 @@
+ };
+ 
+ &pinmux {
++	bt_pins: bt-pins {
++		uartc {
++			nvidia,pins = "uca", "ucb";
++			nvidia,function = "uartc";
++			nvidia,pull = <TEGRA_PIN_PULL_UP>;
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++	};
++
+ 	wifi_pins: wifi-pins {
+ 		sdio1 {
+ 			nvidia,pins = "sdio1";

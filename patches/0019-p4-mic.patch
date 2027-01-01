@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:21:21 +0530
+Subject: [PATCH 19/25] ARM: dts: tegra: Connect the Galaxy Tab P4 internal
+ microphone
+
+Route the differential input to IN1L on the WM8994. Let the Tegra
+machine driver switch PX6 with the Int Mic capture path so bias is
+removed when the stream stops.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 0ea908a..49b24ff 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -125,7 +125,10 @@
+ 		nvidia,model = "Samsung P4 WM8994";
+ 		nvidia,i2s-controller = <&tegra_i2s1>;
+ 		nvidia,audio-codec = <&wm8994>;
++		nvidia,int-mic-en-gpios = <&gpio TEGRA_GPIO(X, 6) GPIO_ACTIVE_HIGH>;
+ 		nvidia,audio-routing =
++			"IN1LN", "Int Mic",
++			"IN1LP", "Int Mic",
+ 			"Int Spk", "SPKOUTLP",
+ 			"Int Spk", "SPKOUTLN",
+ 			"Int Spk", "SPKOUTRP",

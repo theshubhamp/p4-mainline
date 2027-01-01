@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 07:46:23 +0530
+Subject: [PATCH 29/29] ARM: dts: tegra: add the P4 AK8975 compass
+
+Use the dedicated GPIO bus and poll the data-ready status bit.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 301e9b0..180db8b 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -279,6 +279,20 @@
+ 		};
+ 	};
+ 
++	i2c-compass {
++		compatible = "i2c-gpio";
++		sda-gpios = <&gpio TEGRA_GPIO(O, 4) GPIO_OPEN_DRAIN>;
++		scl-gpios = <&gpio TEGRA_GPIO(O, 2) GPIO_OPEN_DRAIN>;
++		i2c-gpio,delay-us = <5>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		magnetometer@c {
++			compatible = "asahi-kasei,ak8975";
++			reg = <0xc>;
++		};
++	};
++
+ 	i2c-audio {
+ 		compatible = "i2c-gpio";
+ 		sda-gpios = <&gpio TEGRA_GPIO(G, 3) GPIO_OPEN_DRAIN>;

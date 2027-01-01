@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:36:28 +0530
+Subject: [PATCH 21/25] ARM: dts: tegra: describe the P4 TPS658624 and its
+ rails
+
+Enable DVC, the PMU interrupt and power controller. Keep the active
+rails at their observed boot voltages while exposing the other outputs
+to the regulator core. Replace the core and USB placeholders and
+describe CPU, codec and Bluetooth supplies.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 147 ++++++++++++++++--
+ 1 file changed, 136 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 49b24ff..9c192a5 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -21,7 +21,7 @@
+ 	};
+ 
+ 	chosen {
+-		bootargs = "console=tty0 console=ttyS0,115200n8 clk_ignore_unused regulator_ignore_unused gpt";
++		bootargs = "console=tty0 console=ttyS0,115200n8 clk_ignore_unused gpt";
+ 	};
+ 
+ 	/* Keep firmware, reboot metadata and display buffers out of the allocator. */
+@@ -64,20 +64,137 @@
+ 	};
+ 
+ 	/* Retain the firmware rail settings until the PMIC is described. */
+-	core_rail: regulator-core {
++	/* The external power path supplies SYS from USB or the battery. */
++	system_in: regulator-system-input {
+ 		compatible = "regulator-fixed";
+-		regulator-name = "sm0-core";
+-		regulator-min-microvolt = <1200000>;
+-		regulator-max-microvolt = <1200000>;
++		regulator-name = "vdd-system-input";
+ 		regulator-always-on;
+ 	};
+ 
+-	usb_rail: regulator-usb {
+-		compatible = "regulator-fixed";
+-		regulator-name = "ldo6-usb";
+-		regulator-min-microvolt = <3300000>;
+-		regulator-max-microvolt = <3300000>;
+-		regulator-always-on;
++	i2c@7000d000 {
++		/delete-property/ dmas;
++		/delete-property/ dma-names;
++		status = "okay";
++		clock-frequency = <100000>;
++
++		pmic@74 {
++			compatible = "ti,tps6586x";
++			reg = <0x74>;
++			interrupts = <GIC_SPI 86 IRQ_TYPE_LEVEL_HIGH>;
++			gpio-controller;
++			#gpio-cells = <2>;
++			ti,system-power-controller;
++
++			sys-supply = <&system_in>;
++			vin-sm0-supply = <&sys_reg>;
++			vin-sm1-supply = <&sys_reg>;
++			vin-sm2-supply = <&sys_reg>;
++			vinldo01-supply = <&sys_reg>;
++			vinldo23-supply = <&sys_reg>;
++			vinldo4-supply = <&sys_reg>;
++			vinldo678-supply = <&sys_reg>;
++			vinldo9-supply = <&sys_reg>;
++
++			regulators {
++				sys_reg: sys {
++					regulator-name = "vdd-sys";
++					regulator-always-on;
++				};
++
++				core_rail: sm0 {
++					regulator-name = "vdd-core";
++					regulator-min-microvolt = <1200000>;
++					regulator-max-microvolt = <1200000>;
++					regulator-always-on;
++				};
++
++				cpu_rail: sm1 {
++					regulator-name = "vdd-cpu";
++					regulator-min-microvolt = <1000000>;
++					regulator-max-microvolt = <1000000>;
++					regulator-always-on;
++				};
++
++				io_rail: sm2 {
++					regulator-name = "vdd-sm2";
++					regulator-min-microvolt = <1800000>;
++					regulator-max-microvolt = <1800000>;
++					regulator-always-on;
++				};
++
++				ldo0 {
++					regulator-name = "vdd-camera";
++				};
++
++				ldo1 {
++					regulator-name = "avdd-pll";
++					regulator-min-microvolt = <1100000>;
++					regulator-max-microvolt = <1100000>;
++					regulator-always-on;
++				};
++
++				ldo2 {
++					regulator-name = "vdd-rtc";
++				};
++
++				ldo3 {
++					regulator-name = "avdd-usb-lvds";
++					regulator-min-microvolt = <3300000>;
++					regulator-max-microvolt = <3300000>;
++					regulator-always-on;
++				};
++
++				ldo4 {
++					regulator-name = "avdd-osc";
++					regulator-min-microvolt = <1800000>;
++					regulator-max-microvolt = <1800000>;
++					regulator-always-on;
++				};
++
++				ldo5 {
++					regulator-name = "vcore-mmc";
++				};
++
++				usb_rail: ldo6 {
++					regulator-name = "vddio-vi";
++					regulator-min-microvolt = <3300000>;
++					regulator-max-microvolt = <3300000>;
++					regulator-always-on;
++				};
++
++				ldo7 {
++					regulator-name = "avdd-hdmi";
++				};
++
++				ldo8 {
++					regulator-name = "avdd-hdmi-pll";
++				};
++
++				ldo9 {
++					regulator-name = "avdd-2v85";
++					regulator-min-microvolt = <2850000>;
++					regulator-max-microvolt = <2850000>;
++					regulator-always-on;
++				};
++
++				ldo_rtc {
++					regulator-name = "vdd-ldo-rtc";
++					regulator-min-microvolt = <2500000>;
++					regulator-max-microvolt = <2500000>;
++					regulator-always-on;
++				};
++			};
++		};
++	};
++
++	cpus {
++		cpu@0 {
++			cpu-supply = <&cpu_rail>;
++		};
++
++		cpu@1 {
++			cpu-supply = <&cpu_rail>;
++		};
+ 	};
+ 
+ 	usb@c5000000 {
+@@ -113,6 +230,11 @@
+ 		wm8994: audio-codec@1b {
+ 			compatible = "wlf,wm8994";
+ 			reg = <0x1b>;
++			AVDD2-supply = <&io_rail>;
++			CPVDD-supply = <&io_rail>;
++			DBVDD-supply = <&io_rail>;
++			SPKVDD1-supply = <&sys_reg>;
++			SPKVDD2-supply = <&sys_reg>;
+ 			wlf,ldo1ena = <&gpio TEGRA_GPIO(X, 5) GPIO_ACTIVE_HIGH>;
+ 			wlf,gpio-cfg = <0xa101 0 0 0 0 0 0 0 0 0 0>;
+ 			wlf,lineout1-se;
+@@ -273,11 +395,14 @@
+ 		device-wakeup-gpios = <&gpio TEGRA_GPIO(S, 1) GPIO_ACTIVE_HIGH>;
+ 		/* Request PS2 as an input before mapping it to an IRQ. */
+ 		host-wakeup-gpios = <&gpio TEGRA_GPIO(S, 2) GPIO_ACTIVE_HIGH>;
++		vbat-supply = <&sys_reg>;
++		vddio-supply = <&io_rail>;
+ 		max-speed = <1500000>;
+ 	};
+ };
+ 
+ &tegra_pmc {
++	nvidia,invert-interrupt;
+ 	core-supply = <&core_rail>;
+ };
+ 

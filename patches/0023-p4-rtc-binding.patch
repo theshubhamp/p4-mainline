@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:52:56 +0530
+Subject: [PATCH 23/25] dt-bindings: regulator: ti,tps6586x: describe RTC
+ crystal load
+
+The PMIC provides four load settings for the shared RTC crystal.
+Describe the selection on the parent node used by the RTC driver.
+---
+ Documentation/devicetree/bindings/regulator/ti,tps6586x.yaml | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/regulator/ti,tps6586x.yaml b/Documentation/devicetree/bindings/regulator/ti,tps6586x.yaml
+index 1f7c7b3..d2d3f2b 100644
+--- a/Documentation/devicetree/bindings/regulator/ti,tps6586x.yaml
++++ b/Documentation/devicetree/bindings/regulator/ti,tps6586x.yaml
+@@ -24,6 +24,11 @@ properties:
+ 
+   gpio-controller: true
+ 
++  quartz-load-femtofarads:
++    description: Load capacitance for the 32.768 kHz RTC crystal.
++    enum: [1500, 6500, 7500, 12500]
++    default: 1500
++
+   sys-supply:
+     description: The input supply for SYS.
+ 

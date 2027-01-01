@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 08:35:25 +0530
+Subject: [PATCH 31/31] iio: gyro: mpu3050: group axis expression before
+ scaling
+
+Direct reads pass chan->scan_index - 1 to MPU3050_AXIS_REGS.
+Without parentheses, multiplication binds to 1 and the three
+reads start at 0x1c, 0x1d and 0x1e. Use 0x1d, 0x1f and 0x21
+so each read starts at its own high byte.
+
+On a stationary GT-P7500, Z repeatedly read 255 before the fix
+and varied around -26 after it.
+---
+ drivers/iio/gyro/mpu3050-core.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/iio/gyro/mpu3050-core.c b/drivers/iio/gyro/mpu3050-core.c
+index 07c0f90..d9fcadf 100644
+--- a/drivers/iio/gyro/mpu3050-core.c
++++ b/drivers/iio/gyro/mpu3050-core.c
+@@ -80,7 +80,7 @@
+ #define MPU3050_MEM_RAM_BANK_3	3
+ #define MPU3050_MEM_OTP_BANK_0	4
+ 
+-#define MPU3050_AXIS_REGS(axis) (MPU3050_XOUT_H + (axis * 2))
++#define MPU3050_AXIS_REGS(axis) (MPU3050_XOUT_H + ((axis) * 2))
+ 
+ /* Register bits */
+ 

@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:51:03 +0530
+Subject: [PATCH 07/25] wifi: brcmfmac: Keep 2.4 GHz at HT20 on the Samsung P4
+
+The BCM4330 on the GT-P7500 running firmware 5.90.100.430 returns
+non-HT40 entries when queried for 40 MHz channels. Forcing HT40
+during wiphy registration triggers a warning per channel.
+
+Skip the 2.4 GHz width override for this chip and board combination.
+Leave 5 GHz and other boards unchanged.
+---
+ .../net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c   | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+index 46714d8..61112ce 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -8597,9 +8597,13 @@ struct brcmf_cfg80211_info *brcmf_cfg80211_attach(struct brcmf_pub *drvr,
+ 
+ 	/* firmware defaults to 40MHz disabled in 2G band. We signal
+ 	 * cfg80211 here that we do and have it decide we can enable
+-	 * it. But first check if device does support 2G operation.
++	 * it. The P4 BCM4330 firmware returns 20 MHz channels even
++	 * for a 40 MHz chanspec query. Keep its default bandwidth.
+ 	 */
+-	if (wiphy->bands[NL80211_BAND_2GHZ]) {
++	if (wiphy->bands[NL80211_BAND_2GHZ] &&
++	    !(drvr->bus_if->chip == BRCM_CC_4330_CHIP_ID &&
++	      drvr->settings->board_type &&
++	      !strcmp(drvr->settings->board_type, "samsung,p4"))) {
+ 		cap = &wiphy->bands[NL80211_BAND_2GHZ]->ht_cap.cap;
+ 		*cap |= IEEE80211_HT_CAP_SUP_WIDTH_20_40;
+ 	}

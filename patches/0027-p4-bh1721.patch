@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 07:46:22 +0530
+Subject: [PATCH 27/29] ARM: dts: tegra: add the P4 BH1721 ambient light sensor
+
+Keep PA0 asserted by its existing GPIO hog, as the WM8994 shares
+this line with the light sensor.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index f606a53..9eaa6d8 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -235,6 +235,20 @@
+ 		};
+ 	};
+ 
++	i2c-light {
++		compatible = "i2c-gpio";
++		sda-gpios = <&gpio TEGRA_GPIO(Y, 2) GPIO_OPEN_DRAIN>;
++		scl-gpios = <&gpio TEGRA_GPIO(Y, 0) GPIO_OPEN_DRAIN>;
++		i2c-gpio,delay-us = <5>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		light-sensor@23 {
++			compatible = "rohm,bh1721";
++			reg = <0x23>;
++		};
++	};
++
+ 	i2c-audio {
+ 		compatible = "i2c-gpio";
+ 		sda-gpios = <&gpio TEGRA_GPIO(G, 3) GPIO_OPEN_DRAIN>;

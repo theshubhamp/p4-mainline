@@ -1,0 +1,179 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 21:46:37 +0530
+Subject: [PATCH 20/25] drm/panel: samsung-p4-cmc623: Expose manual backlight
+ control
+
+Register a raw backlight for the LSI panel. Use the converter's
+manual PWM range and read back the latched value. Gate BL_EN at zero
+and preserve the existing power sequencing and startup level.
+
+Keep requests made while the panel is off and apply them only after
+the bridge is ready. Serialize runtime access against power-down.
+---
+ drivers/gpu/drm/panel/Kconfig                 |  1 +
+ .../gpu/drm/panel/panel-samsung-p4-cmc623.c   | 84 ++++++++++++++++++-
+ 2 files changed, 82 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 07dcb8c..eea50f7 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -939,6 +939,7 @@ config DRM_PANEL_RONBO_RB070D30
+ 	  RB070D30 1024x600 DSI panel.
+ 
+ config DRM_PANEL_SAMSUNG_P4_CMC623
++	depends on BACKLIGHT_CLASS_DEVICE
+ 	tristate "Samsung Galaxy Tab 10.1 P4 CMC623 panel"
+ 	depends on OF && I2C && GPIOLIB
+ 	help
+diff --git a/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c b/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c
+index fd67392..6124e0c 100644
+--- a/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c
++++ b/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c
+@@ -5,11 +5,13 @@
+  * Robert Yang's Grate panel-samsung-cmc6230r driver.
+  * COPYRIGHT(C) Samsung Electronics Co., Ltd. 2006-2010 All Right Reserved.
+  */
++#include <linux/backlight.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/delay.h>
+ #include <linux/i2c.h>
+ #include <linux/media-bus-format.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <drm/drm_connector.h>
+ #include <drm/drm_modes.h>
+@@ -21,6 +23,10 @@
+ #define CMC_HEIGHT      0x23
+ #define CMC_RGB_ENABLE  0x26
+ 
++#define CMC_MASK        0x28
++#define CMC_PWM         0xb4
++#define CMC_PWM_MANUAL  0xc000
++
+ enum p4_line {
+ 	BL, AWAKE, PROCESS, BRIDGE, LVDS, POWER2, POWER1, RESET_N, NUM_LINES
+ };
+@@ -129,13 +135,14 @@ static const struct {
+ 	{ 0x20, 0x0001 },
+ 	{ 0x00, 0x0000 },
+ 	{ 0x28, 0x0000 },
+-	{ 0xb4, 0xc024 },
+-	{ 0x28, 0x0000 },
+ };
+ 
+ struct p4_panel {
+ 	struct gpio_desc *lines[NUM_LINES];
+ 	struct drm_panel base;
++	struct backlight_device *bl;
++	struct mutex lock; /* Serialize brightness I/O with panel power transitions. */
++	bool ready;
+ };
+ 
+ static int cmc_write(struct i2c_client *client, u8 reg, u16 val)
+@@ -148,8 +155,61 @@ static int cmc_write(struct i2c_client *client, u8 reg, u16 val)
+ 	return ret == sizeof(buf) ? 0 : -EIO;
+ }
+ 
++static int p4_bl_update(struct backlight_device *bl)
++{
++	struct p4_panel *p = bl_get_data(bl);
++	struct i2c_client *client = to_i2c_client(p->base.dev);
++	int level, ret;
++
++	guard(mutex)(&p->lock);
++	if (!p->ready)
++		return 0;
++
++	level = backlight_get_brightness(bl);
++	if (!level) {
++		gpiod_set_value_cansleep(p->lines[BL], 0);
++		return 0;
++	}
++
++	/* Setup leaves the bridge in bank zero. Latch manual PWM before BL_EN. */
++	ret = cmc_write(client, CMC_PWM, CMC_PWM_MANUAL | level);
++	if (ret)
++		return ret;
++	ret = cmc_write(client, CMC_MASK, 0);
++	if (ret)
++		return ret;
++
++	gpiod_set_value_cansleep(p->lines[BL], 1);
++	return 0;
++}
++
++static int p4_bl_get(struct backlight_device *bl)
++{
++	struct p4_panel *p = bl_get_data(bl);
++	int ret;
++
++	guard(mutex)(&p->lock);
++	if (!p->ready)
++		return 0;
++
++	ret = gpiod_get_value_cansleep(p->lines[BL]);
++	if (ret <= 0)
++		return ret;
++
++	ret = i2c_smbus_read_word_swapped(to_i2c_client(p->base.dev), CMC_PWM);
++	return ret < 0 ? ret : ret & 0xff;
++}
++
++static const struct backlight_ops p4_bl_ops = {
++	.update_status = p4_bl_update,
++	.get_brightness = p4_bl_get,
++};
++
+ static void p4_power_down(struct p4_panel *p)
+ {
++	scoped_guard(mutex, &p->lock)
++		p->ready = false;
++
+ 	gpiod_set_value_cansleep(p->lines[BL], 0);
+ 	msleep(100);
+ 	gpiod_set_value_cansleep(p->lines[AWAKE], 0);
+@@ -206,7 +266,12 @@ static int p4_enable(struct drm_panel *panel)
+ 	}
+ 	gpiod_set_value_cansleep(p->lines[LVDS], 1);
+ 	msleep(335);
+-	gpiod_set_value_cansleep(p->lines[BL], 1);
++	scoped_guard(mutex, &p->lock)
++		p->ready = true;
++
++	ret = backlight_update_status(p->bl);
++	if (ret)
++		goto fail;
+ 	dev_info(panel->dev, "LSI bridge enabled at 1280x800\n");
+ 	return 0;
+ fail:
+@@ -252,6 +317,12 @@ static const struct drm_panel_funcs p4_funcs = {
+ 
+ static int p4_probe(struct i2c_client *client)
+ {
++	const struct backlight_properties props = {
++		.type = BACKLIGHT_RAW,
++		.max_brightness = 100,
++		.brightness = 36,
++		.scale = BACKLIGHT_SCALE_LINEAR,
++	};
+ 	struct p4_panel *panel;
+ 	unsigned int i;
+ 
+@@ -279,7 +350,14 @@ static int p4_probe(struct i2c_client *client)
+ 		if (ret)
+ 			return ret;
+ 	}
++	mutex_init(&panel->lock);
+ 	p4_power_down(panel);
++	panel->bl = devm_backlight_device_register(&client->dev, "p4-cmc623",
++						    &client->dev, panel,
++						    &p4_bl_ops, &props);
++	if (IS_ERR(panel->bl))
++		return PTR_ERR(panel->bl);
++
+ 	return devm_drm_panel_add(&client->dev, &panel->base);
+ }
+ 

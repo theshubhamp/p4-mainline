@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 19:00:05 +0530
+Subject: [PATCH 12/25] dt-bindings: power: supply: Document the Samsung P4
+ fuel gauge
+
+Give the preconfigured MAX17042 a distinct compatible without a
+fallback so kernels without read-only support leave the gauge alone.
+Describe the 10 milliohm sense resistor and exclude alert interrupts.
+---
+ .../bindings/power/supply/maxim,max17042.yaml    | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/power/supply/maxim,max17042.yaml b/Documentation/devicetree/bindings/power/supply/maxim,max17042.yaml
+index 2d9bad1..faa33e9 100644
+--- a/Documentation/devicetree/bindings/power/supply/maxim,max17042.yaml
++++ b/Documentation/devicetree/bindings/power/supply/maxim,max17042.yaml
+@@ -11,11 +11,27 @@ maintainers:
+ 
+ allOf:
+   - $ref: power-supply.yaml#
++  - if:
++      properties:
++        compatible:
++          const: samsung,p4-max17042
++    then:
++      description: |
++        The Samsung P4 gauge retains its factory configuration. Only
++        measurements are available to the operating system. Do not
++        program the model, thresholds or alert handling.
++      properties:
++        interrupts: false
++        shunt-resistor-micro-ohms:
++          const: 10000
++      required:
++        - shunt-resistor-micro-ohms
+ 
+ properties:
+   compatible:
+     enum:
+       - maxim,max17042
++      - samsung,p4-max17042
+       - maxim,max17047
+       - maxim,max17050
+       - maxim,max17055

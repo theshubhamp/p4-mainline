@@ -1,0 +1,353 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:38:13 +0530
+Subject: [PATCH 02/25] drm/panel: Add the Samsung P4 CMC623 panel
+
+Power down the inherited display before the first modeset. Release the
+converter from reset after the RGB clock stabilizes, program the LSI
+register sequence and verify the input size before enabling LVDS.
+
+Timing and setup tables derive from the Samsung P4 kernel and Robert
+Yang's Grate CMC6230R panel driver.
+---
+ drivers/gpu/drm/panel/Kconfig                 |   8 +
+ drivers/gpu/drm/panel/Makefile                |   1 +
+ .../gpu/drm/panel/panel-samsung-p4-cmc623.c   | 298 ++++++++++++++++++
+ 3 files changed, 307 insertions(+)
+ create mode 100644 drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c
+
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 7a520b4..07dcb8c 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -938,6 +938,14 @@ config DRM_PANEL_RONBO_RB070D30
+ 	  Say Y here if you want to enable support for Ronbo Electronics
+ 	  RB070D30 1024x600 DSI panel.
+ 
++config DRM_PANEL_SAMSUNG_P4_CMC623
++	tristate "Samsung Galaxy Tab 10.1 P4 CMC623 panel"
++	depends on OF && I2C && GPIOLIB
++	help
++	  Enable the 1280x800 LCD with an LSI CMC623 image converter on
++	  the Samsung Galaxy Tab 10.1 GT-P7500. The panel receives RGB
++	  data from the Tegra display controller and uses I2C for setup.
++
+ config DRM_PANEL_SAMSUNG_AMS581VF01
+ 	tristate "Samsung AMS581VF01 panel"
+ 	depends on OF
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index da51759..571f3fe 100644
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -90,6 +90,7 @@ obj-$(CONFIG_DRM_PANEL_RENESAS_R61307) += panel-renesas-r61307.o
+ obj-$(CONFIG_DRM_PANEL_RENESAS_R63419) += panel-renesas-r63419.o
+ obj-$(CONFIG_DRM_PANEL_RENESAS_R69328) += panel-renesas-r69328.o
+ obj-$(CONFIG_DRM_PANEL_RONBO_RB070D30) += panel-ronbo-rb070d30.o
++obj-$(CONFIG_DRM_PANEL_SAMSUNG_P4_CMC623) += panel-samsung-p4-cmc623.o
+ obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS581VF01) += panel-samsung-ams581vf01.o
+ obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS639RQ08) += panel-samsung-ams639rq08.o
+ obj-$(CONFIG_DRM_PANEL_SAMSUNG_ATNA33XC20) += panel-samsung-atna33xc20.o
+diff --git a/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c b/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c
+new file mode 100644
+index 0000000..fd67392
+--- /dev/null
++++ b/drivers/gpu/drm/panel/panel-samsung-p4-cmc623.c
+@@ -0,0 +1,298 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Samsung GT-P7500 CMC623 panel, LSI variant.
++ * Timing and register sequences adapted from Samsung's P4 kernel and
++ * Robert Yang's Grate panel-samsung-cmc6230r driver.
++ * COPYRIGHT(C) Samsung Electronics Co., Ltd. 2006-2010 All Right Reserved.
++ */
++#include <linux/gpio/consumer.h>
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/media-bus-format.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <drm/drm_connector.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_panel.h>
++
++#define CMC_BANK        0x00
++#define CMC_SWRESET     0x09
++#define CMC_WIDTH       0x22
++#define CMC_HEIGHT      0x23
++#define CMC_RGB_ENABLE  0x26
++
++enum p4_line {
++	BL, AWAKE, PROCESS, BRIDGE, LVDS, POWER2, POWER1, RESET_N, NUM_LINES
++};
++
++static const char * const line_names[] = {
++	[BL] = "backlight-enable",
++	[AWAKE] = "awake",
++	[PROCESS] = "process",
++	[BRIDGE] = "bridge-enable",
++	[LVDS] = "lvds-enable",
++	[POWER2] = "power2",
++	[POWER1] = "power1",
++	[RESET_N] = "reset-n",
++};
++
++static const struct {
++	u8 reg;
++	u16 val;
++} lsi_setup[] = {
++	{ 0x00, 0x0000 },
++	{ 0x08, 0x0068 },
++	{ 0x01, 0x0020 },
++	{ 0x06, 0x0000 },
++	{ 0x0f, 0x0078 },
++	{ 0x0b, 0x0184 },
++	{ 0x24, 0x0001 },
++	{ 0x3a, 0x0000 },
++	{ 0x0d, 0x1a07 },
++	{ 0x0e, 0x0708 },
++	{ 0x7c, 0x0002 },
++	{ 0xb3, 0xffff },
++	{ 0xb4, 0xc000 },
++	{ 0x22, 0x0500 },
++	{ 0x23, 0x0320 },
++	{ 0x00, 0x0001 },
++	{ 0x09, 0x0500 },
++	{ 0x0a, 0x0320 },
++	{ 0x0b, 0x0500 },
++	{ 0x0c, 0x0320 },
++	{ 0x01, 0x0280 },
++	{ 0x06, 0x008b },
++	{ 0x07, 0x3226 },
++	{ 0x68, 0x0080 },
++	{ 0x6c, 0x0330 },
++	{ 0x6d, 0x0b02 },
++	{ 0x6e, 0x4010 },
++	{ 0x00, 0x0000 },
++	{ 0x28, 0x0000 },
++	{ 0x09, 0x0000 },
++	{ 0x09, 0xffff },
++	{ 0x26, 0x0001 },
++	{ 0x00, 0x0000 },
++	{ 0x01, 0x0070 },
++	{ 0x2c, 0x0fff },
++	{ 0x2d, 0x1900 },
++	{ 0x2e, 0x0000 },
++	{ 0x2f, 0x0fff },
++	{ 0x3a, 0x0009 },
++	{ 0x3b, 0x03ff },
++	{ 0x3c, 0x0000 },
++	{ 0x3f, 0x0100 },
++	{ 0x42, 0x0000 },
++	{ 0x72, 0x0000 },
++	{ 0x73, 0x0000 },
++	{ 0x74, 0x0000 },
++	{ 0x75, 0x0000 },
++	{ 0x7c, 0x0002 },
++	{ 0xb4, 0x5640 },
++	{ 0xc8, 0x0000 },
++	{ 0xc9, 0x0000 },
++	{ 0xca, 0xffff },
++	{ 0xcb, 0xffff },
++	{ 0xcc, 0x0000 },
++	{ 0xcd, 0xffff },
++	{ 0xce, 0x0000 },
++	{ 0xcf, 0xfff5 },
++	{ 0xd0, 0x00ff },
++	{ 0xd1, 0x00ff },
++	{ 0xd2, 0x00ff },
++	{ 0xd3, 0x00ff },
++	{ 0x00, 0x0001 },
++	{ 0x21, 0x3f00 },
++	{ 0x22, 0x2003 },
++	{ 0x23, 0x2003 },
++	{ 0x24, 0x2003 },
++	{ 0x25, 0x2003 },
++	{ 0x26, 0x2003 },
++	{ 0x27, 0x2003 },
++	{ 0x28, 0x2003 },
++	{ 0x29, 0x2003 },
++	{ 0x2a, 0x2003 },
++	{ 0x2b, 0x2003 },
++	{ 0x2c, 0x2003 },
++	{ 0x2d, 0x2003 },
++	{ 0x2e, 0x2003 },
++	{ 0x2f, 0x2003 },
++	{ 0x30, 0x2003 },
++	{ 0x31, 0x2003 },
++	{ 0x32, 0x2003 },
++	{ 0x33, 0x2100 },
++	{ 0x34, 0xa40c },
++	{ 0x35, 0xa40c },
++	{ 0x36, 0x1c26 },
++	{ 0x37, 0x1652 },
++	{ 0x38, 0xff00 },
++	{ 0x20, 0x0001 },
++	{ 0x00, 0x0000 },
++	{ 0x28, 0x0000 },
++	{ 0xb4, 0xc024 },
++	{ 0x28, 0x0000 },
++};
++
++struct p4_panel {
++	struct gpio_desc *lines[NUM_LINES];
++	struct drm_panel base;
++};
++
++static int cmc_write(struct i2c_client *client, u8 reg, u16 val)
++{
++	u8 buf[] = { reg, val >> 8, val };
++	int ret = i2c_master_send(client, buf, sizeof(buf));
++
++	if (ret < 0)
++		return ret;
++	return ret == sizeof(buf) ? 0 : -EIO;
++}
++
++static void p4_power_down(struct p4_panel *p)
++{
++	gpiod_set_value_cansleep(p->lines[BL], 0);
++	msleep(100);
++	gpiod_set_value_cansleep(p->lines[AWAKE], 0);
++	gpiod_set_value_cansleep(p->lines[PROCESS], 0);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(p->lines[BRIDGE], 0);
++	gpiod_set_value_cansleep(p->lines[LVDS], 0);
++	gpiod_set_value_cansleep(p->lines[POWER2], 0);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(p->lines[POWER1], 0);
++	msleep(200);
++}
++
++static int p4_disable(struct drm_panel *panel)
++{
++	p4_power_down(container_of(panel, struct p4_panel, base));
++	return 0;
++}
++
++static int p4_enable(struct drm_panel *panel)
++{
++	struct p4_panel *p = container_of(panel, struct p4_panel, base);
++	struct i2c_client *client = to_i2c_client(panel->dev);
++	int ret;
++	unsigned int i;
++
++	/* The DC must be clocking stable pixels before releasing RESETB. */
++	gpiod_set_value_cansleep(p->lines[POWER1], 1);
++	usleep_range(30, 100);
++	gpiod_set_value_cansleep(p->lines[POWER2], 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(p->lines[BRIDGE], 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(p->lines[PROCESS], 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(p->lines[AWAKE], 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(p->lines[RESET_N], 0);
++	usleep_range(5000, 6000);
++	gpiod_set_value_cansleep(p->lines[RESET_N], 1);
++	usleep_range(5000, 6000);
++
++	for (i = 0; i < ARRAY_SIZE(lsi_setup); i++) {
++		ret = cmc_write(client, lsi_setup[i].reg, lsi_setup[i].val);
++		if (ret)
++			goto fail;
++		if (lsi_setup[i].reg == CMC_SWRESET && lsi_setup[i].val == 0xffff)
++			usleep_range(2500, 3500);
++	}
++	if (i2c_smbus_read_word_swapped(client, CMC_WIDTH) != 1280 ||
++	    i2c_smbus_read_word_swapped(client, CMC_HEIGHT) != 800) {
++		ret = -EIO;
++		goto fail;
++	}
++	gpiod_set_value_cansleep(p->lines[LVDS], 1);
++	msleep(335);
++	gpiod_set_value_cansleep(p->lines[BL], 1);
++	dev_info(panel->dev, "LSI bridge enabled at 1280x800\n");
++	return 0;
++fail:
++	p4_power_down(p);
++	return dev_err_probe(panel->dev, ret, "bridge setup failed at step %u\n", i);
++}
++
++static const struct drm_display_mode p4_mode = {
++	.clock = 68750,
++	.hdisplay = 1280, .hsync_start = 1296, .hsync_end = 1344, .htotal = 1408,
++	.vdisplay = 800, .vsync_start = 802, .vsync_end = 805, .vtotal = 816,
++	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
++	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
++};
++
++static int p4_modes(struct drm_panel *panel, struct drm_connector *connector)
++{
++	struct drm_display_info *info = &connector->display_info;
++	const u32 format = MEDIA_BUS_FMT_RGB888_1X24;
++	struct drm_display_mode *mode;
++	int ret;
++
++	info->bpc = 8;
++	info->width_mm = 217;
++	info->height_mm = 135;
++	info->bus_flags = DRM_BUS_FLAG_DE_HIGH;
++	ret = drm_display_info_set_bus_formats(info, &format, 1);
++	if (ret)
++		return ret;
++	mode = drm_mode_duplicate(connector->dev, &p4_mode);
++	if (!mode)
++		return -ENOMEM;
++	drm_mode_set_name(mode);
++	drm_mode_probed_add(connector, mode);
++	return 1;
++}
++
++static const struct drm_panel_funcs p4_funcs = {
++	.enable = p4_enable,
++	.disable = p4_disable,
++	.get_modes = p4_modes,
++};
++
++static int p4_probe(struct i2c_client *client)
++{
++	struct p4_panel *panel;
++	unsigned int i;
++
++	if (!of_machine_is_compatible("samsung,p4") ||
++	    !i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		return -ENODEV;
++	panel = devm_drm_panel_alloc(&client->dev, struct p4_panel, base,
++				     &p4_funcs, DRM_MODE_CONNECTOR_DPI);
++	if (IS_ERR(panel))
++		return PTR_ERR(panel);
++	for (i = 0; i < NUM_LINES; i++) {
++		panel->lines[i] = devm_gpiod_get(&client->dev, line_names[i],
++						 GPIOD_ASIS);
++		if (IS_ERR(panel->lines[i]))
++			return dev_err_probe(&client->dev, PTR_ERR(panel->lines[i]),
++					     "cannot get %s GPIO\n", line_names[i]);
++	}
++	for (i = 0; i < NUM_LINES; i++) {
++		int level = gpiod_get_value_cansleep(panel->lines[i]);
++		int ret;
++
++		if (level < 0)
++			return level;
++		ret = gpiod_direction_output(panel->lines[i], level);
++		if (ret)
++			return ret;
++	}
++	p4_power_down(panel);
++	return devm_drm_panel_add(&client->dev, &panel->base);
++}
++
++static const struct of_device_id p4_ids[] = {
++	{ .compatible = "samsung,p4-cmc623" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, p4_ids);
++
++static struct i2c_driver p4_driver = {
++	.driver = { .name = "p4-cmc623", .of_match_table = p4_ids },
++	.probe = p4_probe,
++};
++module_i2c_driver(p4_driver);
++MODULE_DESCRIPTION("Samsung Galaxy Tab 10.1 P4 CMC623 panel");
++MODULE_LICENSE("GPL");

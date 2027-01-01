@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:09:25 +0530
+Subject: [PATCH 10/25] Bluetooth: btbcm: Restore LE events on BCM4330B1 build
+ 0525
+
+This controller advertises LE in its feature page and accepts scan
+commands, but reports zero for the corresponding command octets.
+The resulting LE mask omits advertising reports and connection events.
+
+Use the Bluetooth 4.0 LE event mask for this UART firmware revision
+without changing the supported commands. On the GT-P7500 a passive
+scan produced no reports until the controller received this mask.
+---
+ drivers/bluetooth/btbcm.c   | 4 ++++
+ include/net/bluetooth/hci.h | 6 ++++++
+ net/bluetooth/hci_sync.c    | 6 ++++++
+ 3 files changed, 16 insertions(+)
+
+diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+index 065536d..d968554 100644
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -599,6 +599,10 @@ int btbcm_initialize(struct hci_dev *hdev, bool *fw_load_done, bool use_autobaud
+ 	subver = le16_to_cpu(ver->lmp_subver);
+ 	kfree_skb(skb);
+ 
++	/* BCM4330B1 build 0525 omits the LE command bits. */
++	if (hdev->bus == HCI_UART && subver == 0x4103 && rev == 0x120d)
++		hci_set_quirk(hdev, HCI_QUIRK_LE_EVENT_MASK_4_0);
++
+ 	/* Read controller information */
+ 	if (!(*fw_load_done)) {
+ 		err = btbcm_read_info(hdev);
+diff --git a/include/net/bluetooth/hci.h b/include/net/bluetooth/hci.h
+index 25b541a..95bee4c 100644
+--- a/include/net/bluetooth/hci.h
++++ b/include/net/bluetooth/hci.h
+@@ -375,6 +375,12 @@ enum {
+ 	 */
+ 	HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE,
+ 
++	/* The controller implements LE but omits its commands from Read
++	 * Local Supported Commands. Enable the Bluetooth 4.0 LE events
++	 * during initialization without claiming extra command support.
++	 */
++	HCI_QUIRK_LE_EVENT_MASK_4_0,
++
+ 	__HCI_NUM_QUIRKS,
+ };
+ 
+diff --git a/net/bluetooth/hci_sync.c b/net/bluetooth/hci_sync.c
+index 23e151c..d91a690 100644
+--- a/net/bluetooth/hci_sync.c
++++ b/net/bluetooth/hci_sync.c
+@@ -5017,6 +5017,12 @@ static int hci_le_set_event_mask_sync(struct hci_dev *hdev)
+ 	if (le_sci_capable(hdev))
+ 		events[6] |= 0x40;	/* LE Connection Rate Change event */
+ 
++	/* Include the five original LE events even if the command bitmap
++	 * omits scan, connection and remote feature support.
++	 */
++	if (hci_test_quirk(hdev, HCI_QUIRK_LE_EVENT_MASK_4_0))
++		events[0] |= GENMASK(4, 0);
++
+ 	return __hci_cmd_sync_status(hdev, HCI_OP_LE_SET_EVENT_MASK,
+ 				     sizeof(events), events, HCI_CMD_TIMEOUT);
+ }

@@ -1,0 +1,261 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:38:30 +0530
+Subject: [PATCH 22/25] power: supply: samsung-p4: supervise low-current
+ charging by default
+
+Keep the user policy separate from the physical enable line.
+Poll the two supplies, add hysteresis around charge and temperature
+limits and count pauses towards a single two-hour session. Keep
+manual inhibition across disconnects and suspend. No display or
+radio state participates in charging decisions.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    |   1 -
+ drivers/power/supply/Kconfig                  |   5 +-
+ drivers/power/supply/samsung-p4-charger.c     | 127 +++++++++++++-----
+ 3 files changed, 93 insertions(+), 40 deletions(-)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 9c192a5..8b4e79f 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -203,7 +203,6 @@
+ 		status = "okay";
+ 	};
+ 
+-	/* Input signals only. Leave charge enable and current select alone. */
+ 	charge-control {
+ 		compatible = "samsung,p4-charge-control";
+ 		enable-gpios = <&gpio TEGRA_GPIO(X, 4) GPIO_ACTIVE_LOW>;
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index ad7b9bf..250564b 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -575,8 +575,9 @@ config CHARGER_SAMSUNG_P4
+ 	depends on GPIOLIB && OF
+ 	depends on CHARGER_GPIO && BATTERY_MAX17042
+ 	help
+-	  Enable supervised USB charging on the GT-P7500. The charger is
+-	  inhibited at probe until userspace requests automatic charging.
++	  Enable automatic low-current USB charging on the GT-P7500.
++	  Monitor the MAX17042 and limit sessions to two hours.
++	  Use charge_behaviour to inhibit charging manually.
+ 
+ 
+ config CHARGER_GPIO
+diff --git a/drivers/power/supply/samsung-p4-charger.c b/drivers/power/supply/samsung-p4-charger.c
+index 8bcc1b4..39f7ccc 100644
+--- a/drivers/power/supply/samsung-p4-charger.c
++++ b/drivers/power/supply/samsung-p4-charger.c
+@@ -5,6 +5,7 @@
+ #include <linux/mutex.h>
+ #include <linux/platform_device.h>
+ #include <linux/power_supply.h>
++#include <linux/timekeeping.h>
+ #include <linux/workqueue.h>
+ 
+ struct p4_control {
+@@ -13,35 +14,93 @@ struct p4_control {
+ 	struct power_supply *gauge;
+ 	struct delayed_work check;
+ 	struct mutex lock;
+-	unsigned long deadline;
++	time64_t deadline;
++	bool inhibit;
++	bool fault;
++	bool full;
++	bool thermal;
++	bool disconnected;
+ 	bool enabled;
+ 	bool stopped;
+ };
+ 
+-static bool p4_in_range(struct power_supply *psy, enum power_supply_property prop,
+-			int low, int high)
++static int p4_read(struct power_supply *psy, enum power_supply_property prop)
+ {
+ 	union power_supply_propval v;
+ 
+-	/* The charger extension may already hold the extensions read lock. */
+-	return !power_supply_get_property_direct(psy, prop, &v) &&
+-	       v.intval >= low && v.intval <= high;
++	/* Avoid reacquiring the charger's extensions lock. */
++	if (power_supply_get_property_direct(psy, prop, &v))
++		return -EIO;
++
++	return v.intval;
+ }
+ 
+-/* Conservative bring-up limits. Any failed check requires explicit rearming. */
+ static bool p4_permitted(struct p4_control *ctl)
+ {
+-	return p4_in_range(ctl->charger, POWER_SUPPLY_PROP_ONLINE, 1, 1) &&
+-	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_PRESENT, 1, 1) &&
+-	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_TEMP, 100, 400) &&
+-	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_VOLTAGE_NOW, 3200000, 4100000) &&
+-	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_CAPACITY, 0, 79);
++	time64_t now = ktime_get_boottime_seconds();
++	int online, temp, uv, soc;
++
++	online = p4_read(ctl->charger, POWER_SUPPLY_PROP_ONLINE);
++	if (!online) {
++		/* Require two offline samples before starting a new session. */
++		if (ctl->disconnected) {
++			ctl->deadline = 0;
++			ctl->fault = false;
++		}
++		ctl->disconnected = true;
++		return false;
++	}
++
++	ctl->disconnected = false;
++	if (online != 1 || ctl->inhibit || ctl->fault)
++		return false;
++
++	/* Count suspended time and pauses against the same session. */
++	if (ctl->deadline && now >= ctl->deadline)
++		return false;
++
++	if (p4_read(ctl->gauge, POWER_SUPPLY_PROP_PRESENT) != 1)
++		goto fault;
++
++	temp = p4_read(ctl->gauge, POWER_SUPPLY_PROP_TEMP);
++	uv = p4_read(ctl->gauge, POWER_SUPPLY_PROP_VOLTAGE_NOW);
++	soc = p4_read(ctl->gauge, POWER_SUPPLY_PROP_CAPACITY);
++
++	if (uv < 3200000 || soc < 0 || soc > 100)
++		goto fault;
++
++	if (temp < 100 || temp > 400)
++		ctl->thermal = true;
++	else if (temp >= 120 && temp <= 380)
++		ctl->thermal = false;
++
++	if (soc >= 80 || uv >= 4100000)
++		ctl->full = true;
++	else if (soc <= 75 && uv <= 4000000)
++		ctl->full = false;
++
++	if (ctl->thermal || ctl->full)
++		return false;
++
++	if (!ctl->deadline)
++		ctl->deadline = now + 2 * 60 * 60;
++
++	return true;
++
++fault:
++	ctl->fault = true;
++	return false;
+ }
+ 
+-static void p4_disable(struct p4_control *ctl)
++static void p4_update(struct p4_control *ctl)
+ {
+-	gpiod_set_value_cansleep(ctl->enable, 0);
+-	ctl->enabled = false;
++	bool enable = !ctl->stopped && p4_permitted(ctl);
++
++	if (enable != ctl->enabled) {
++		gpiod_set_value_cansleep(ctl->enable, enable);
++		ctl->enabled = enable;
++		power_supply_changed(ctl->charger);
++	}
+ }
+ 
+ static void p4_check(struct work_struct *work)
+@@ -50,15 +109,10 @@ static void p4_check(struct work_struct *work)
+ 					      struct p4_control, check);
+ 
+ 	guard(mutex)(&ctl->lock);
+-	if (!ctl->enabled)
++	if (ctl->stopped)
+ 		return;
+ 
+-	if (time_after_eq(jiffies, ctl->deadline) || !p4_permitted(ctl)) {
+-		p4_disable(ctl);
+-		power_supply_changed(ctl->charger);
+-		return;
+-	}
+-
++	p4_update(ctl);
+ 	schedule_delayed_work(&ctl->check, 2 * HZ);
+ }
+ 
+@@ -69,8 +123,8 @@ static int p4_get(struct power_supply *psy, const struct power_supply_ext *ext,
+ 	struct p4_control *ctl = data;
+ 
+ 	guard(mutex)(&ctl->lock);
+-	val->intval = ctl->enabled ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
+-				     POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++	val->intval = ctl->inhibit ? POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
++				     POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+ 	return 0;
+ }
+ 
+@@ -83,23 +137,15 @@ static int p4_set(struct power_supply *psy, const struct power_supply_ext *ext,
+ 	guard(mutex)(&ctl->lock);
+ 	switch (val->intval) {
+ 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
+-		p4_disable(ctl);
++		ctl->inhibit = true;
+ 		break;
+ 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
+-		if (ctl->stopped || !p4_permitted(ctl)) {
+-			p4_disable(ctl);
+-			return -EPERM;
+-		}
+-		if (!ctl->enabled) {
+-			ctl->deadline = jiffies + 2 * 60 * 60 * HZ;
+-			gpiod_set_value_cansleep(ctl->enable, 1);
+-			ctl->enabled = true;
+-			schedule_delayed_work(&ctl->check, 2 * HZ);
+-		}
++		ctl->inhibit = false;
+ 		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
++	p4_update(ctl);
+ 	power_supply_changed(psy);
+ 	return 0;
+ }
+@@ -130,6 +176,7 @@ static int p4_probe(struct platform_device *pdev)
+ 	struct device *dev = &pdev->dev;
+ 	struct gpio_desc *high;
+ 	struct p4_control *ctl;
++	int ret;
+ 
+ 	ctl = devm_kzalloc(dev, sizeof(*ctl), GFP_KERNEL);
+ 	if (!ctl)
+@@ -155,7 +202,12 @@ static int p4_probe(struct platform_device *pdev)
+ 	mutex_init(&ctl->lock);
+ 	INIT_DELAYED_WORK(&ctl->check, p4_check);
+ 	platform_set_drvdata(pdev, ctl);
+-	return power_supply_register_extension(ctl->charger, &p4_ext, dev, ctl);
++	ret = power_supply_register_extension(ctl->charger, &p4_ext, dev, ctl);
++	if (ret)
++		return ret;
++
++	schedule_delayed_work(&ctl->check, 2 * HZ);
++	return 0;
+ }
+ 
+ static void p4_stop(struct platform_device *pdev)
+@@ -164,7 +216,7 @@ static void p4_stop(struct platform_device *pdev)
+ 
+ 	scoped_guard(mutex, &ctl->lock) {
+ 		ctl->stopped = true;
+-		p4_disable(ctl);
++		p4_update(ctl);
+ 	}
+ 	cancel_delayed_work_sync(&ctl->check);
+ }
+@@ -189,6 +241,7 @@ static int p4_resume(struct device *dev)
+ 
+ 	guard(mutex)(&ctl->lock);
+ 	ctl->stopped = false;
++	schedule_delayed_work(&ctl->check, 0);
+ 	return 0;
+ }
+ 

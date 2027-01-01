@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 07:46:22 +0530
+Subject: [PATCH 26/29] ARM: dts: tegra: describe the P4 NCT1008 temperature
+ monitor
+
+Use the dedicated thermal bus and the existing LDO6 supply.
+Leave thermal alerts and cooling policy for separate validation.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 33599b0..f606a53 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -220,6 +220,21 @@
+ 		charge-status-gpios = <&gpio TEGRA_GPIO(K, 5) GPIO_ACTIVE_LOW>;
+ 	};
+ 
++	i2c-thermal {
++		compatible = "i2c-gpio";
++		sda-gpios = <&gpio TEGRA_GPIO(Y, 3) GPIO_OPEN_DRAIN>;
++		scl-gpios = <&gpio TEGRA_GPIO(Y, 1) GPIO_OPEN_DRAIN>;
++		i2c-gpio,delay-us = <5>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		temperature-sensor@4c {
++			compatible = "onnn,nct1008";
++			reg = <0x4c>;
++			vcc-supply = <&usb_rail>;
++		};
++	};
++
+ 	i2c-audio {
+ 		compatible = "i2c-gpio";
+ 		sda-gpios = <&gpio TEGRA_GPIO(G, 3) GPIO_OPEN_DRAIN>;

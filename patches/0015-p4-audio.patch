@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:03:13 +0530
+Subject: [PATCH 15/25] ARM: dts: tegra: Wire up the Galaxy Tab P4 WM8994
+
+Use I2S1 and CDEV1 with the WM8994 on the dedicated GPIO I2C bus.
+Route the two speaker pairs and the analog headphone outputs.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 65 +++++++++++++++++++
+ 1 file changed, 65 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 53c4cf1..45ec848 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -94,6 +94,42 @@
+ 		charge-status-gpios = <&gpio TEGRA_GPIO(K, 5) GPIO_ACTIVE_LOW>;
+ 	};
+ 
++	i2c-audio {
++		compatible = "i2c-gpio";
++		sda-gpios = <&gpio TEGRA_GPIO(G, 3) GPIO_OPEN_DRAIN>;
++		scl-gpios = <&gpio TEGRA_GPIO(I, 0) GPIO_OPEN_DRAIN>;
++		i2c-gpio,delay-us = <3>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		wm8994: audio-codec@1b {
++			compatible = "wlf,wm8994";
++			reg = <0x1b>;
++			wlf,ldo1ena = <&gpio TEGRA_GPIO(X, 5) GPIO_ACTIVE_HIGH>;
++			wlf,gpio-cfg = <0xa101 0 0 0 0 0 0 0 0 0 0>;
++			wlf,lineout1-se;
++		};
++	};
++
++	sound {
++		compatible = "samsung,tegra-audio-wm8994-p4",
++			     "nvidia,tegra-audio-wm8994";
++		nvidia,model = "Samsung P4 WM8994";
++		nvidia,i2s-controller = <&tegra_i2s1>;
++		nvidia,audio-codec = <&wm8994>;
++		nvidia,audio-routing =
++			"Int Spk", "SPKOUTLP",
++			"Int Spk", "SPKOUTLN",
++			"Int Spk", "SPKOUTRP",
++			"Int Spk", "SPKOUTRN",
++			"Headphone Jack", "HPOUT1L",
++			"Headphone Jack", "HPOUT1R";
++		clocks = <&tegra_car TEGRA20_CLK_PLL_A>,
++			 <&tegra_car TEGRA20_CLK_PLL_A_OUT0>,
++			 <&tegra_car TEGRA20_CLK_CDEV1>;
++		clock-names = "pll_a", "pll_a_out0", "mclk";
++	};
++
+ 	i2c-fuel {
+ 		compatible = "i2c-gpio";
+ 		sda-gpios = <&gpio TEGRA_GPIO(O, 0) GPIO_OPEN_DRAIN>;
+@@ -234,7 +270,20 @@
+ 	core-supply = <&core_rail>;
+ };
+ 
++&tegra_i2s1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&audio_pins>;
++	status = "okay";
++};
++
+ &gpio {
++	/* Shared with the BH1721 light sensor. */
++	codec-enable {
++		gpio-hog;
++		gpios = <TEGRA_GPIO(A, 0) GPIO_ACTIVE_HIGH>;
++		output-high;
++	};
++
+ 	/* Match the application processor route measured in recovery. */
+ 	usb-select {
+ 		gpio-hog;
+@@ -256,6 +305,22 @@
+ };
+ 
+ &pinmux {
++	audio_pins: audio-pins {
++		cdev1 {
++			nvidia,pins = "cdev1";
++			nvidia,function = "plla_out";
++			nvidia,pull = <TEGRA_PIN_PULL_NONE>;
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++
++		dap1 {
++			nvidia,pins = "dap1";
++			nvidia,function = "dap1";
++			nvidia,pull = <TEGRA_PIN_PULL_NONE>;
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++	};
++
+ 	bt_pins: bt-pins {
+ 		uartc {
+ 			nvidia,pins = "uca", "ucb";

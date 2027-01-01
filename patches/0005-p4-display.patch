@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:38:13 +0530
+Subject: [PATCH 05/25] ARM: dts: tegra: Connect the P4 LCD and CMC623
+
+Assign a 137.5 MHz parent to provide the 68.75 MHz pixel clock.
+Connect the first RGB output to the LSI panel and describe its
+GPIO-driven control bus. Leave the unused second head disabled.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 47 ++++++++++++++++++-
+ 1 file changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 181c2a0..29fb059 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -19,7 +19,7 @@
+ 	};
+ 
+ 	chosen {
+-		bootargs = "console=ttyS0,115200n8 ignore_loglevel clk_ignore_unused regulator_ignore_unused";
++		bootargs = "console=tty0 console=ttyS0,115200n8 clk_ignore_unused regulator_ignore_unused";
+ 	};
+ 
+ 	/* Keep firmware, reboot metadata and display buffers out of the allocator. */
+@@ -83,6 +83,51 @@
+ 		dr_mode = "peripheral";
+ 		status = "okay";
+ 	};
++
++	/* P4 image converter control bus. The panel driver sequences the bridge. */
++	i2c-display {
++		compatible = "i2c-gpio";
++		sda-gpios = <&gpio TEGRA_GPIO(Z, 3) GPIO_OPEN_DRAIN>;
++		scl-gpios = <&gpio TEGRA_GPIO(C, 6) GPIO_OPEN_DRAIN>;
++		i2c-gpio,delay-us = <3>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		lcd: panel@38 {
++			compatible = "samsung,p4-cmc623";
++			reg = <0x38>;
++			backlight-enable-gpios = <&gpio TEGRA_GPIO(R, 3) GPIO_ACTIVE_HIGH>;
++			awake-gpios = <&gpio TEGRA_GPIO(W, 0) GPIO_ACTIVE_HIGH>;
++			process-gpios = <&gpio TEGRA_GPIO(Z, 4) GPIO_ACTIVE_HIGH>;
++			bridge-enable-gpios = <&gpio TEGRA_GPIO(Q, 4) GPIO_ACTIVE_HIGH>;
++			lvds-enable-gpios = <&gpio TEGRA_GPIO(C, 1) GPIO_ACTIVE_HIGH>;
++			power2-gpios = <&gpio TEGRA_GPIO(X, 0) GPIO_ACTIVE_HIGH>;
++			power1-gpios = <&gpio TEGRA_GPIO(D, 0) GPIO_ACTIVE_HIGH>;
++			reset-n-gpios = <&gpio TEGRA_GPIO(N, 4) GPIO_ACTIVE_HIGH>;
++		};
++	};
++
++	host1x@50000000 {
++		dc@54200000 {
++			clocks = <&tegra_car TEGRA20_CLK_DISP1>,
++				 <&tegra_car TEGRA20_CLK_PLL_D_OUT0>;
++			clock-names = "dc", "parent";
++			assigned-clocks = <&tegra_car TEGRA20_CLK_DISP1>,
++					  <&tegra_car TEGRA20_CLK_PLL_D_OUT0>;
++			assigned-clock-parents = <&tegra_car TEGRA20_CLK_PLL_D_OUT0>,
++						 <0>;
++			assigned-clock-rates = <0>, <137500000>;
++
++			rgb {
++				status = "okay";
++				nvidia,panel = <&lcd>;
++			};
++		};
++
++		dc@54240000 {
++			status = "disabled";
++		};
++	};
+ };
+ 
+ &uartb {

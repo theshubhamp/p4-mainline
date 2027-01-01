@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 07:46:23 +0530
+Subject: [PATCH 28/29] ARM: dts: tegra: describe P4 MPU3050 and KXTF9 motion
+ sensors
+
+Use I2C1 with the accelerometer behind the gyro bypass gate.
+Use the vendor P4 orientation and start with polled measurements.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 38 +++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 9eaa6d8..301e9b0 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -71,6 +71,36 @@
+ 		regulator-always-on;
+ 	};
+ 
++	i2c@7000c000 {
++		/delete-property/ dmas;
++		/delete-property/ dma-names;
++		pinctrl-names = "default";
++		pinctrl-0 = <&motion_pins>;
++		clock-frequency = <100000>;
++		status = "okay";
++
++		gyroscope@68 {
++			compatible = "invensense,mpu3050";
++			reg = <0x68>;
++			mount-matrix = "0", "-1", "0",
++				       "-1", "0", "0",
++				       "0", "0", "-1";
++
++			i2c-gate {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				accelerometer@f {
++					compatible = "kionix,kxtf9";
++					reg = <0x0f>;
++					mount-matrix = "0", "-1", "0",
++						       "-1", "0", "0",
++						       "0", "0", "-1";
++				};
++			};
++		};
++	};
++
+ 	i2c@7000d000 {
+ 		/delete-property/ dmas;
+ 		/delete-property/ dma-names;
+@@ -516,6 +546,14 @@
+ 		};
+ 	};
+ 
++	motion_pins: motion-pins {
++		rm {
++			nvidia,pins = "rm";
++			nvidia,function = "i2c1";
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++	};
++
+ 	touch_pins: touch-pins {
+ 		ddc {
+ 			nvidia,pins = "ddc";

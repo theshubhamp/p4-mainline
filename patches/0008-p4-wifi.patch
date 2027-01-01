@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:51:03 +0530
+Subject: [PATCH 08/25] ARM: dts: tegra: Enable BCM4330 Wi-Fi on Samsung P4
+
+Connect the non-removable radio to SDMMC1 over four SDIO data lines.
+Supply the PMC blink clock, drive WLAN_EN on PQ2 and allow 100 ms
+for power transitions. Use in-band SDIO interrupts.
+
+Hardware reference: Samsung P4 board-p4-sdhci.c.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 50 +++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index f95e8e2..56ca194 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -137,6 +137,36 @@
+ 		enable-active-high;
+ 		startup-delay-us = <50000>;
+ 	};
++
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		clocks = <&tegra_pmc TEGRA_PMC_CLK_BLINK>;
++		clock-names = "ext_clock";
++		reset-gpios = <&gpio TEGRA_GPIO(Q, 2) GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <100>;
++		power-off-delay-us = <100000>;
++	};
++
++	mmc@c8000000 {
++		status = "okay";
++		pinctrl-names = "default";
++		pinctrl-0 = <&wifi_pins>;
++		bus-width = <4>;
++		non-removable;
++		no-1-8-v;
++		no-sd;
++		no-mmc;
++		cap-sdio-irq;
++		keep-power-in-suspend;
++		mmc-pwrseq = <&wifi_pwrseq>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		wifi@1 {
++			compatible = "brcm,bcm4330-fmac", "brcm,bcm4329-fmac";
++			reg = <1>;
++		};
++	};
+ };
+ 
+ &uartb {
+@@ -169,6 +199,26 @@
+ };
+ 
+ &pinmux {
++	wifi_pins: wifi-pins {
++		sdio1 {
++			nvidia,pins = "sdio1";
++			nvidia,function = "sdio1";
++			nvidia,pull = <TEGRA_PIN_PULL_NONE>;
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++
++		drive-sdio1 {
++			nvidia,pins = "drive_sdio1";
++			nvidia,high-speed-mode = <TEGRA_PIN_DISABLE>;
++			nvidia,schmitt = <TEGRA_PIN_ENABLE>;
++			nvidia,low-power-mode = <TEGRA_PIN_LP_DRIVE_DIV_1>;
++			nvidia,pull-down-strength = <31>;
++			nvidia,pull-up-strength = <31>;
++			nvidia,slew-rate-rising = <TEGRA_PIN_SLEW_RATE_SLOWEST>;
++			nvidia,slew-rate-falling = <TEGRA_PIN_SLEW_RATE_SLOWEST>;
++		};
++	};
++
+ 	touch_pins: touch-pins {
+ 		ddc {
+ 			nvidia,pins = "ddc";

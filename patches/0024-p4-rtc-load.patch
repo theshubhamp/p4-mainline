@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:52:56 +0530
+Subject: [PATCH 24/25] rtc: tps6586x: support board-specific crystal load
+
+Read quartz-load-femtofarads from the parent PMIC. Use the existing
+1.5 pF setting for boards without this property.
+---
+ drivers/rtc/rtc-tps6586x.c | 30 ++++++++++++++++++++++++++++--
+ 1 file changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/rtc/rtc-tps6586x.c b/drivers/rtc/rtc-tps6586x.c
+index 521f1bc..8226a2a 100644
+--- a/drivers/rtc/rtc-tps6586x.c
++++ b/drivers/rtc/rtc-tps6586x.c
+@@ -16,6 +16,7 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/property.h>
+ #include <linux/rtc.h>
+ #include <linux/slab.h>
+ 
+@@ -222,8 +223,34 @@ static int tps6586x_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct device *tps_dev = to_tps6586x_dev(&pdev->dev);
+ 	struct tps6586x_rtc *rtc;
++	u32 load = 1500;
++	u8 cl_sel;
+ 	int ret;
+ 
++	if (device_property_present(tps_dev, "quartz-load-femtofarads")) {
++		ret = device_property_read_u32(tps_dev, "quartz-load-femtofarads", &load);
++		if (ret)
++			return ret;
++	}
++
++	switch (load) {
++	case 1500:
++		cl_sel = TPS6586X_RTC_CL_SEL_1_5PF;
++		break;
++	case 6500:
++		cl_sel = TPS6586X_RTC_CL_SEL_6_5PF;
++		break;
++	case 7500:
++		cl_sel = TPS6586X_RTC_CL_SEL_7_5PF;
++		break;
++	case 12500:
++		cl_sel = TPS6586X_RTC_CL_SEL_12_5PF;
++		break;
++	default:
++		return dev_err_probe(&pdev->dev, -EINVAL,
++				     "Invalid quartz load: %u fF\n", load);
++	}
++
+ 	rtc = devm_kzalloc_obj(&pdev->dev, *rtc);
+ 	if (!rtc)
+ 		return -ENOMEM;
+@@ -233,8 +260,7 @@ static int tps6586x_rtc_probe(struct platform_device *pdev)
+ 
+ 	/* 1 kHz tick mode, enable tick counting */
+ 	ret = tps6586x_update(tps_dev, RTC_CTRL,
+-		RTC_ENABLE | OSC_SRC_SEL |
+-		((TPS6586X_RTC_CL_SEL_1_5PF << CL_SEL_POS) & CL_SEL_MASK),
++		RTC_ENABLE | OSC_SRC_SEL | (cl_sel << CL_SEL_POS),
+ 		RTC_ENABLE | OSC_SRC_SEL | PRE_BYPASS | CL_SEL_MASK);
+ 	if (ret < 0) {
+ 		dev_err(&pdev->dev, "unable to start counter\n");

@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:03:51 +0530
+Subject: [PATCH 18/25] ARM: dts: tegra: Connect the P4 external charger
+ controls
+
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 45ec848..0ea908a 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -87,6 +87,14 @@
+ 	};
+ 
+ 	/* Input signals only. Leave charge enable and current select alone. */
++	charge-control {
++		compatible = "samsung,p4-charge-control";
++		enable-gpios = <&gpio TEGRA_GPIO(X, 4) GPIO_ACTIVE_LOW>;
++		high-current-gpios = <&gpio TEGRA_GPIO(V, 4) GPIO_ACTIVE_HIGH>;
++		samsung,charger = <&charger_state>;
++		samsung,fuel-gauge = <&gauge>;
++	};
++
+ 	charger_state: charger {
+ 		compatible = "gpio-charger";
+ 		charger-type = "unknown";
+@@ -138,7 +146,7 @@
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+ 
+-		fuel-gauge@36 {
++		gauge: fuel-gauge@36 {
+ 			compatible = "samsung,p4-max17042";
+ 			reg = <0x36>;
+ 			shunt-resistor-micro-ohms = <10000>;

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 08:13:58 +0530
+Subject: [PATCH 30/30] ARM: dts: tegra: align P4 sensor matrices with board
+ data
+
+The P4 sensor initialization table uses separate orientations
+for the KXTF9 and AK8975. Prefer those values over the generic
+header and keep the existing gyro matrix. Physical axis validation
+is still pending.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 180db8b..9b436e9 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -93,8 +93,8 @@
+ 				accelerometer@f {
+ 					compatible = "kionix,kxtf9";
+ 					reg = <0x0f>;
+-					mount-matrix = "0", "-1", "0",
+-						       "-1", "0", "0",
++					mount-matrix = "-1", "0", "0",
++						       "0", "1", "0",
+ 						       "0", "0", "-1";
+ 				};
+ 			};
+@@ -290,6 +290,9 @@
+ 		magnetometer@c {
+ 			compatible = "asahi-kasei,ak8975";
+ 			reg = <0xc>;
++			mount-matrix = "0", "1", "0",
++				       "1", "0", "0",
++				       "0", "0", "-1";
+ 		};
+ 	};
+ 

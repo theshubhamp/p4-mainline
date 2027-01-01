@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 19:00:05 +0530
+Subject: [PATCH 13/25] power: supply: max17042: Support read-only Samsung P4
+ telemetry
+
+The default probe programs SOC alert thresholds even without an
+interrupt. Use a separate probe for the P4, deny writes in regmap
+and register just the measurement properties. Share conversions with
+the existing driver without changing calibration or clearing POR.
+
+Omit DesignCap because Samsung uses its value for pack identification.
+---
+ drivers/power/supply/max17042_battery.c | 85 +++++++++++++++++++++++++
+ 1 file changed, 85 insertions(+)
+
+diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
+index ae7e9b4..bb44163 100644
+--- a/drivers/power/supply/max17042_battery.c
++++ b/drivers/power/supply/max17042_battery.c
+@@ -1563,6 +1563,87 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
+ 	return 0;
+ }
+ 
++/*
++ * The Samsung P4 retains a programmed gauge across warm boots. Keep it
++ * intact even when POR is set. The normal probe writes alert thresholds
++ * even with no IRQ, so do not enter that path or expose setters here.
++ */
++static bool max17042_deny_write(struct device *dev, unsigned int reg)
++{
++	return false;
++}
++
++static const struct regmap_config p4_gauge_regmap = {
++	.reg_bits = 8,
++	.val_bits = 16,
++	.val_format_endian = REGMAP_ENDIAN_LITTLE,
++	.writeable_reg = max17042_deny_write,
++};
++
++static const enum power_supply_property p4_gauge_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_AVG,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_CURRENT_AVG,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_CHARGE_NOW,
++	POWER_SUPPLY_PROP_CHARGE_FULL,
++};
++
++static const struct power_supply_desc p4_gauge_desc = {
++	.name = "max170xx_battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.get_property = max17042_get_property,
++	.external_power_changed = power_supply_changed,
++	.properties = p4_gauge_props,
++	.num_properties = ARRAY_SIZE(p4_gauge_props),
++};
++
++static int max17042_p4_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct power_supply_config cfg = { .fwnode = dev_fwnode(dev) };
++	struct max17042_chip *chip;
++	unsigned int status;
++	int ret;
++
++	chip = devm_kzalloc_obj(dev, *chip);
++	if (!chip)
++		return -ENOMEM;
++
++	ret = device_property_read_u32(dev, "shunt-resistor-micro-ohms",
++				       &chip->r_sns);
++	if (ret || chip->r_sns != 10000)
++		return dev_err_probe(dev, -EINVAL, "invalid P4 sense resistor\n");
++
++	chip->dev = dev;
++	chip->chip_type = MAXIM_DEVICE_TYPE_MAX17042;
++	chip->enable_current_sense = true;
++	chip->task_period = MAX17042_DEFAULT_TASK_PERIOD;
++	chip->regmap = devm_regmap_init_i2c(client, &p4_gauge_regmap);
++	if (IS_ERR(chip->regmap))
++		return PTR_ERR(chip->regmap);
++
++	ret = regmap_read(chip->regmap, MAX17042_STATUS, &status);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot read P4 gauge\n");
++	if (status & STATUS_POR_BIT)
++		dev_warn(dev, "gauge reports reset, capacity may be stale\n");
++
++	i2c_set_clientdata(client, chip);
++	cfg.drv_data = chip;
++	chip->battery = devm_power_supply_register(dev, &p4_gauge_desc, &cfg);
++	if (IS_ERR(chip->battery))
++		return PTR_ERR(chip->battery);
++
++	WRITE_ONCE(chip->init_complete, true);
++	power_supply_changed(chip->battery);
++	return 0;
++}
++
+ static int max17042_i2c_probe(struct i2c_client *client)
+ {
+ 	const struct i2c_device_id *id = i2c_client_get_device_id(client);
+@@ -1570,6 +1651,9 @@ static int max17042_i2c_probe(struct i2c_client *client)
+ 	struct device *dev = &client->dev;
+ 	enum max170xx_chip_type chip_type;
+ 
++	if (of_device_is_compatible(dev->of_node, "samsung,p4-max17042"))
++		return max17042_p4_probe(client);
++
+ 	if (id) {
+ 		chip_type = id->driver_data;
+ 	} else {
+@@ -1655,6 +1739,7 @@ MODULE_DEVICE_TABLE(acpi, max17042_acpi_match);
+  * actual *device* matching so do not add .of_match_table.
+  */
+ static const struct of_device_id max17042_dt_match[] __used = {
++	{ .compatible = "samsung,p4-max17042" },
+ 	{ .compatible = "maxim,max17042",
+ 		.data = (void *) MAXIM_DEVICE_TYPE_MAX17042 },
+ 	{ .compatible = "maxim,max17047",

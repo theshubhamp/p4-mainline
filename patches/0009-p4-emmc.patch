@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:08:44 +0530
+Subject: [PATCH 09/25] ARM: dts: tegra: Enable Samsung P4 eMMC and alternate
+ GPT
+
+Enable the eight-bit non-removable eMMC on SDMMC4 at 24 MHz.
+Use the existing Tegra alternate GPT lookup via the gpt parameter.
+The bootloader accounts for both eMMC boot areas, putting the valid
+backup header 2048 sectors before the end on the tested unit.
+Let Linux validate and parse the on-device table instead of embedding
+partition offsets specific to a storage capacity.
+---
+ arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 56ca194..d5f2715 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -20,7 +20,7 @@
+ 	};
+ 
+ 	chosen {
+-		bootargs = "console=tty0 console=ttyS0,115200n8 clk_ignore_unused regulator_ignore_unused";
++		bootargs = "console=tty0 console=ttyS0,115200n8 clk_ignore_unused regulator_ignore_unused gpt";
+ 	};
+ 
+ 	/* Keep firmware, reboot metadata and display buffers out of the allocator. */
+@@ -167,6 +167,16 @@
+ 			reg = <1>;
+ 		};
+ 	};
++
++	mmc@c8000600 {
++		status = "okay";
++		bus-width = <8>;
++		non-removable;
++		no-sdio;
++		no-sd;
++		no-1-8-v;
++		max-frequency = <24000000>;
++	};
+ };
+ 
+ &uartb {

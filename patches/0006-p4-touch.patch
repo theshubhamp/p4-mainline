@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:38:13 +0530
+Subject: [PATCH 06/25] ARM: dts: tegra: Enable the P4 maXTouch touchscreen
+
+Route I2C2 to the DDC pins and describe the PJ2 supply enable, PD3
+reset and PD4 interrupt. Use the controller's stored configuration.
+
+A ten-contact test froze the tablet with DMA enabled. The same test
+completed with programmed I/O. Limit the workaround to this controller
+while the cause remains unknown.
+---
+ .../boot/dts/nvidia/tegra20-samsung-p4.dts    | 52 +++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+index 29fb059..f95e8e2 100644
+--- a/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
++++ b/arch/arm/boot/dts/nvidia/tegra20-samsung-p4.dts
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /dts-v1/;
+ #include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/atmel-maxtouch.h>
+ #include "tegra20.dtsi"
+ 
+ / {
+@@ -128,6 +129,14 @@
+ 			status = "disabled";
+ 		};
+ 	};
++
++	touch_power: regulator-touch {
++		compatible = "regulator-fixed";
++		regulator-name = "touch-enable";
++		gpio = <&gpio TEGRA_GPIO(J, 2) GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <50000>;
++	};
+ };
+ 
+ &uartb {
+@@ -158,3 +167,46 @@
+ 	nvidia,xcvr-setup-use-fuses;
+ 	status = "okay";
+ };
++
++&pinmux {
++	touch_pins: touch-pins {
++		ddc {
++			nvidia,pins = "ddc";
++			nvidia,function = "i2c2";
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++
++		pta {
++			nvidia,pins = "pta";
++			nvidia,function = "rsvd4";
++		};
++
++		slxc {
++			nvidia,pins = "slxc";
++			nvidia,pull = <TEGRA_PIN_PULL_NONE>;
++			nvidia,tristate = <TEGRA_PIN_DISABLE>;
++		};
++	};
++};
++
++&i2c2 {
++	/* Use PIO for batched maXTouch reports on this bus only. */
++	/delete-property/ dmas;
++	/delete-property/ dma-names;
++
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&touch_pins>;
++	clock-frequency = <100000>;
++
++	touchscreen@4c {
++		compatible = "atmel,maxtouch";
++		reg = <0x4c>;
++		interrupt-parent = <&gpio>;
++		interrupts = <TEGRA_GPIO(D, 4) IRQ_TYPE_LEVEL_LOW>;
++		reset-gpios = <&gpio TEGRA_GPIO(D, 3) GPIO_ACTIVE_LOW>;
++		vdda-supply = <&touch_power>;
++		vdd-supply = <&touch_power>;
++		atmel,wakeup-method = <ATMEL_MXT_WAKEUP_I2C_SCL>;
++	};
++};

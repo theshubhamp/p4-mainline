@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:38:13 +0530
+Subject: [PATCH 03/25] dt-bindings: arm: tegra: Document the Samsung Galaxy Tab
+ 10.1
+
+Identify the cellular GT-P7500 as a Tegra20 board.
+---
+ Documentation/devicetree/bindings/arm/tegra.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/tegra.yaml b/Documentation/devicetree/bindings/arm/tegra.yaml
+index e7545c8..a5d2d56 100644
+--- a/Documentation/devicetree/bindings/arm/tegra.yaml
++++ b/Documentation/devicetree/bindings/arm/tegra.yaml
+@@ -22,6 +22,7 @@ properties:
+               - nvidia,harmony
+               - nvidia,seaboard
+               - nvidia,ventana
++              - samsung,p4
+           - const: nvidia,tegra20
+       - items:
+           - enum:

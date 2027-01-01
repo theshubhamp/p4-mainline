@@ -1,0 +1,271 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shubham Patil <theshubhamp@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:03:51 +0530
+Subject: [PATCH 17/25] power: supply: Add supervised USB charge control for
+ Samsung P4
+
+Extend the GPIO charger with the standard charge_behaviour interface.
+Require explicit opt-in and hold current select in USB mode. Check
+power, pack presence, temperature, voltage and capacity every two
+seconds. Inhibit on error, timeout, suspend, shutdown or removal.
+---
+ drivers/power/supply/Kconfig              |   9 +
+ drivers/power/supply/Makefile             |   1 +
+ drivers/power/supply/samsung-p4-charger.c | 216 ++++++++++++++++++++++
+ 3 files changed, 226 insertions(+)
+ create mode 100644 drivers/power/supply/samsung-p4-charger.c
+
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index ee7dc5f..ad7b9bf 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -570,6 +570,15 @@ config CHARGER_LP8788
+ 	help
+ 	  Say Y to enable support for the LP8788 linear charger.
+ 
++config CHARGER_SAMSUNG_P4
++	tristate "Samsung Galaxy Tab P4 charge control"
++	depends on GPIOLIB && OF
++	depends on CHARGER_GPIO && BATTERY_MAX17042
++	help
++	  Enable supervised USB charging on the GT-P7500. The charger is
++	  inhibited at probe until userspace requests automatic charging.
++
++
+ config CHARGER_GPIO
+ 	tristate "GPIO charger"
+ 	depends on GPIOLIB || COMPILE_TEST
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index f3c0d10..6f2083a 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -78,6 +78,7 @@ obj-$(CONFIG_CHARGER_TWL4030)	+= twl4030_charger.o
+ obj-$(CONFIG_CHARGER_TWL6030)	+= twl6030_charger.o
+ obj-$(CONFIG_CHARGER_LP8727)	+= lp8727_charger.o
+ obj-$(CONFIG_CHARGER_LP8788)	+= lp8788-charger.o
++obj-$(CONFIG_CHARGER_SAMSUNG_P4)	+= samsung-p4-charger.o
+ obj-$(CONFIG_CHARGER_GPIO)	+= gpio-charger.o
+ obj-$(CONFIG_CHARGER_MANAGER)	+= charger-manager.o
+ obj-$(CONFIG_CHARGER_LT3651)	+= lt3651-charger.o
+diff --git a/drivers/power/supply/samsung-p4-charger.c b/drivers/power/supply/samsung-p4-charger.c
+new file mode 100644
+index 0000000..8bcc1b4
+--- /dev/null
++++ b/drivers/power/supply/samsung-p4-charger.c
+@@ -0,0 +1,216 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Samsung GT-P7500 external charger, limited to the USB setting. */
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
++
++struct p4_control {
++	struct gpio_desc *enable;
++	struct power_supply *charger;
++	struct power_supply *gauge;
++	struct delayed_work check;
++	struct mutex lock;
++	unsigned long deadline;
++	bool enabled;
++	bool stopped;
++};
++
++static bool p4_in_range(struct power_supply *psy, enum power_supply_property prop,
++			int low, int high)
++{
++	union power_supply_propval v;
++
++	/* The charger extension may already hold the extensions read lock. */
++	return !power_supply_get_property_direct(psy, prop, &v) &&
++	       v.intval >= low && v.intval <= high;
++}
++
++/* Conservative bring-up limits. Any failed check requires explicit rearming. */
++static bool p4_permitted(struct p4_control *ctl)
++{
++	return p4_in_range(ctl->charger, POWER_SUPPLY_PROP_ONLINE, 1, 1) &&
++	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_PRESENT, 1, 1) &&
++	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_TEMP, 100, 400) &&
++	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_VOLTAGE_NOW, 3200000, 4100000) &&
++	       p4_in_range(ctl->gauge, POWER_SUPPLY_PROP_CAPACITY, 0, 79);
++}
++
++static void p4_disable(struct p4_control *ctl)
++{
++	gpiod_set_value_cansleep(ctl->enable, 0);
++	ctl->enabled = false;
++}
++
++static void p4_check(struct work_struct *work)
++{
++	struct p4_control *ctl = container_of(to_delayed_work(work),
++					      struct p4_control, check);
++
++	guard(mutex)(&ctl->lock);
++	if (!ctl->enabled)
++		return;
++
++	if (time_after_eq(jiffies, ctl->deadline) || !p4_permitted(ctl)) {
++		p4_disable(ctl);
++		power_supply_changed(ctl->charger);
++		return;
++	}
++
++	schedule_delayed_work(&ctl->check, 2 * HZ);
++}
++
++static int p4_get(struct power_supply *psy, const struct power_supply_ext *ext,
++		  void *data, enum power_supply_property prop,
++		  union power_supply_propval *val)
++{
++	struct p4_control *ctl = data;
++
++	guard(mutex)(&ctl->lock);
++	val->intval = ctl->enabled ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++				     POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++	return 0;
++}
++
++static int p4_set(struct power_supply *psy, const struct power_supply_ext *ext,
++		  void *data, enum power_supply_property prop,
++		  const union power_supply_propval *val)
++{
++	struct p4_control *ctl = data;
++
++	guard(mutex)(&ctl->lock);
++	switch (val->intval) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		p4_disable(ctl);
++		break;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++		if (ctl->stopped || !p4_permitted(ctl)) {
++			p4_disable(ctl);
++			return -EPERM;
++		}
++		if (!ctl->enabled) {
++			ctl->deadline = jiffies + 2 * 60 * 60 * HZ;
++			gpiod_set_value_cansleep(ctl->enable, 1);
++			ctl->enabled = true;
++			schedule_delayed_work(&ctl->check, 2 * HZ);
++		}
++		break;
++	default:
++		return -EINVAL;
++	}
++	power_supply_changed(psy);
++	return 0;
++}
++
++static int p4_writable(struct power_supply *psy, const struct power_supply_ext *ext,
++		       void *data, enum power_supply_property prop)
++{
++	return prop == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
++}
++
++static const enum power_supply_property p4_props[] = {
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++};
++
++static const struct power_supply_ext p4_ext = {
++	.name = "p4-charge-control",
++	.properties = p4_props,
++	.num_properties = ARRAY_SIZE(p4_props),
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
++	.get_property = p4_get,
++	.set_property = p4_set,
++	.property_is_writeable = p4_writable,
++};
++
++static int p4_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct gpio_desc *high;
++	struct p4_control *ctl;
++
++	ctl = devm_kzalloc(dev, sizeof(*ctl), GFP_KERNEL);
++	if (!ctl)
++		return -ENOMEM;
++
++	ctl->enable = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(ctl->enable))
++		return PTR_ERR(ctl->enable);
++
++	/* No adapter identification. Never assert CURR_ADJ. */
++	high = devm_gpiod_get(dev, "high-current", GPIOD_OUT_LOW);
++	if (IS_ERR(high))
++		return PTR_ERR(high);
++
++	ctl->charger = devm_power_supply_get_by_reference(dev, "samsung,charger");
++	if (IS_ERR_OR_NULL(ctl->charger))
++		return ctl->charger ? PTR_ERR(ctl->charger) : -EPROBE_DEFER;
++
++	ctl->gauge = devm_power_supply_get_by_reference(dev, "samsung,fuel-gauge");
++	if (IS_ERR_OR_NULL(ctl->gauge))
++		return ctl->gauge ? PTR_ERR(ctl->gauge) : -EPROBE_DEFER;
++
++	mutex_init(&ctl->lock);
++	INIT_DELAYED_WORK(&ctl->check, p4_check);
++	platform_set_drvdata(pdev, ctl);
++	return power_supply_register_extension(ctl->charger, &p4_ext, dev, ctl);
++}
++
++static void p4_stop(struct platform_device *pdev)
++{
++	struct p4_control *ctl = platform_get_drvdata(pdev);
++
++	scoped_guard(mutex, &ctl->lock) {
++		ctl->stopped = true;
++		p4_disable(ctl);
++	}
++	cancel_delayed_work_sync(&ctl->check);
++}
++
++static void p4_remove(struct platform_device *pdev)
++{
++	struct p4_control *ctl = platform_get_drvdata(pdev);
++
++	p4_stop(pdev);
++	power_supply_unregister_extension(ctl->charger, &p4_ext);
++}
++
++static int p4_suspend(struct device *dev)
++{
++	p4_stop(to_platform_device(dev));
++	return 0;
++}
++
++static int p4_resume(struct device *dev)
++{
++	struct p4_control *ctl = dev_get_drvdata(dev);
++
++	guard(mutex)(&ctl->lock);
++	ctl->stopped = false;
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(p4_pm, p4_suspend, p4_resume);
++
++static const struct of_device_id p4_match[] = {
++	{ .compatible = "samsung,p4-charge-control" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, p4_match);
++
++static struct platform_driver p4_driver = {
++	.probe = p4_probe,
++	.remove = p4_remove,
++	.shutdown = p4_stop,
++	.driver = {
++		.name = "p4-charge-control",
++		.of_match_table = p4_match,
++		.pm = pm_sleep_ptr(&p4_pm),
++	},
++};
++module_platform_driver(p4_driver);
++
++MODULE_DESCRIPTION("Samsung Galaxy Tab P4 USB charge control");
++MODULE_LICENSE("GPL");
